@@ -1,23 +1,49 @@
 import json
 from pathlib import Path
 
+from datetime import timedelta
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .. import jobs, webhooks
 from ..config import settings
 from ..db import get_db
-from ..models import BrowserSession, Job
-from ..schemas import JobOut, TTSRequest
+from ..models import BrowserSession, Job, utcnow
+from ..schemas import JobOut, PruneResult, TTSRequest
 from ..services import InsufficientCreditError, resolve_session, usable_sessions
 
 router = APIRouter(tags=["tts"])
 
 
+def _file_size(j: Job) -> int | None:
+    try:
+        return Path(j.file_path).stat().st_size if j.file_path else None
+    except OSError:
+        return None
+
+
+def _unlink_in_downloads(path: Path) -> int:
+    """Hapus file hanya kalau ada di dalam folder download. Return byte yang dibebaskan."""
+    root = settings.download_dir.resolve()
+    try:
+        p = path.resolve()
+        if root not in p.parents or not p.is_file():
+            return 0
+        size = p.stat().st_size
+        p.unlink()
+        return size
+    except OSError:
+        return 0
+
+
 def job_out(j: Job) -> JobOut:
     return JobOut(
+        text_preview=(j.text or "")[:120],
+        text_length=len(j.text or ""),
+        file_size=_file_size(j),
         id=j.id,
         session_id=j.session_id,
         voice=j.voice,
@@ -88,6 +114,57 @@ def list_jobs(
     if status_:
         q = q.where(Job.status == status_)
     return [job_out(j) for j in db.scalars(q)]
+
+
+@router.post("/jobs/prune", response_model=PruneResult)
+def prune_jobs(
+    older_than_days: float = Query(default=0, ge=0, description="Hanya yang lebih lama dari N hari; 0 = semua"),
+    status_: str | None = Query(default=None, alias="status", pattern="^(done|failed)$",
+                                description="Batasi ke done atau failed; kosong = keduanya"),
+    db: Session = Depends(get_db),
+):
+    """Bersihkan job selesai/gagal: hapus file audio di volume download beserta barisnya di DB.
+    File yatim (ada di folder download tapi tidak punya job) ikut dihapus bila tanpa filter.
+    Job queued/running tidak pernah disentuh."""
+    statuses = [status_] if status_ else ["done", "failed"]
+    q = select(Job).where(Job.status.in_(statuses))
+    if older_than_days:
+        q = q.where(Job.created_at < utcnow() - timedelta(days=older_than_days))
+    jobs_deleted = files_deleted = freed = 0
+    for j in db.scalars(q).all():
+        if j.file_path:
+            n = _unlink_in_downloads(Path(j.file_path))
+            files_deleted += bool(n)
+            freed += n
+        db.delete(j)
+        jobs_deleted += 1
+    db.commit()
+
+    orphans = 0
+    if not status_ and not older_than_days and settings.download_dir.is_dir():
+        keep = {Path(p).resolve() for p in db.scalars(select(Job.file_path).where(Job.file_path.is_not(None)))}
+        for f in settings.download_dir.iterdir():
+            if f.is_file() and f.resolve() not in keep:
+                n = _unlink_in_downloads(f)
+                orphans += bool(n)
+                freed += n
+    skipped = db.scalar(select(func.count()).select_from(Job).where(Job.status.in_(["queued", "running"]))) or 0
+    return PruneResult(jobs_deleted=jobs_deleted, files_deleted=files_deleted, orphan_files_deleted=orphans,
+                       bytes_freed=freed, skipped_active=skipped)
+
+
+@router.delete("/jobs/{job_id}", status_code=204)
+def delete_job(job_id: str, db: Session = Depends(get_db)):
+    """Hapus satu job beserta file audionya (job yang sedang jalan tidak boleh)."""
+    j = db.get(Job, job_id)
+    if not j:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "job tidak ditemukan")
+    if j.status in ("queued", "running"):
+        raise HTTPException(status.HTTP_409_CONFLICT, f"job masih berjalan (status: {j.status})")
+    if j.file_path:
+        _unlink_in_downloads(Path(j.file_path))
+    db.delete(j)
+    db.commit()
 
 
 @router.get("/jobs/{job_id}", response_model=JobOut)

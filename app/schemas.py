@@ -116,6 +116,14 @@ class TTSRequest(BaseModel):
     model_config = {"json_schema_extra": {"examples": [{"text": "Selamat pagi, ini tes suara."}]}}
 
 
+class PruneResult(BaseModel):
+    jobs_deleted: int
+    files_deleted: int
+    orphan_files_deleted: int
+    bytes_freed: int
+    skipped_active: int
+
+
 class JobOut(BaseModel):
     id: str
     session_id: int | None
@@ -130,6 +138,9 @@ class JobOut(BaseModel):
     started_at: datetime | None
     finished_at: datetime | None
     download_url: str | None
+    text_preview: str | None = None
+    text_length: int | None = None
+    file_size: int | None = None
     webhook_url: str | None = None
     webhook_status: str | None = None
     webhook_attempts: int | None = None

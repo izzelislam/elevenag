@@ -133,3 +133,11 @@ Semua URL/selector ada di [app/elevenlabs/selectors.py](app/elevenlabs/selectors
 
 - Jalankan **1 worker** saja: antrean job dan browser ada di dalam proses. Job yang sedang jalan saat server restart ditandai `failed`.
 - `MAX_CONCURRENCY` membatasi jumlah browser context paralel. Satu akun selalu diproses satu per satu.
+
+## UI (React)
+
+Folder `web/` (React + Base UI + Tailwind + Zustand). Login memakai salah satu `API_KEYS`.
+
+- Dev (backend + UI sekaligus): `./dev.sh` → http://localhost:5173
+- Docker: UI ikut di-build ke image dan dilayani FastAPI di port yang sama (`/`); API-nya juga tersedia di `/api/*`.
+  Update di server: `git pull && docker compose up -d --build`

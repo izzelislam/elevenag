@@ -1,7 +1,10 @@
 import logging
 from contextlib import asynccontextmanager
 
+from pathlib import Path
+
 from fastapi import Depends, FastAPI
+from fastapi.staticfiles import StaticFiles
 
 from . import jobs
 from .auth import require_api_key
@@ -35,3 +38,26 @@ app.include_router(tts.router, dependencies=protected)
 @app.get("/health", tags=["meta"])
 def health():
     return {"ok": True}
+
+
+class _StripApiPrefix:
+    """UI memanggil /api/*; API aslinya ada di root. Awalan /api dibuang sebelum routing."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            path = scope["path"]
+            if path == "/api" or path.startswith("/api/"):
+                scope = dict(scope, path=path[4:] or "/")
+                if scope.get("raw_path"):
+                    scope["raw_path"] = scope["raw_path"][4:] or b"/"
+        await self.app(scope, receive, send)
+
+
+# UI (hasil build web/) dilayani dari container yang sama kalau foldernya ada.
+_ui_dir = Path(__file__).resolve().parent.parent / "web_dist"
+if _ui_dir.is_dir():
+    app.mount("/", StaticFiles(directory=_ui_dir, html=True), name="ui")
+    app.add_middleware(_StripApiPrefix)
