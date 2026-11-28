@@ -39,8 +39,14 @@ def _unlink_in_downloads(path: Path) -> int:
         return 0
 
 
-def job_out(j: Job) -> JobOut:
+def job_out(j: Job, detail: bool = False) -> JobOut:
+    try:
+        options = json.loads(j.options_json) if detail and j.options_json else None
+    except ValueError:
+        options = None
     return JobOut(
+        text=j.text if detail else None,
+        options=options,
         text_preview=(j.text or "")[:120],
         text_length=len(j.text or ""),
         file_size=_file_size(j),
@@ -172,7 +178,7 @@ def get_job(job_id: str, db: Session = Depends(get_db)):
     j = db.get(Job, job_id)
     if not j:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "job tidak ditemukan")
-    return job_out(j)
+    return job_out(j, detail=True)
 
 
 @router.post("/jobs/{job_id}/webhook", response_model=JobOut, status_code=202)

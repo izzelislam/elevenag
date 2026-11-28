@@ -39,6 +39,7 @@ export function Jobs() {
   const [playing, setPlaying] = useState<{ id: string; url: string } | null>(null);
   const [del, setDel] = useState<Job | null>(null);
   const [pruneOpen, setPruneOpen] = useState(false);
+  const [detail, setDetail] = useState<Job | null>(null);
 
   const rows = data ?? [];
   const pages = Math.max(1, Math.ceil(rows.length / PAGE));
@@ -82,7 +83,7 @@ export function Jobs() {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {view.map((j) => (
-                    <JobRow key={j.id} j={j} playing={playing?.id === j.id} onPlay={() => play(j.id)} onResend={() => resend(j.id)} onDelete={() => setDel(j)} />
+                    <JobRow key={j.id} j={j} playing={playing?.id === j.id} onPlay={() => play(j.id)} onResend={() => resend(j.id)} onDelete={() => setDel(j)} onOpen={() => setDetail(j)} />
                   ))}
                   {playing && view.some((j) => j.id === playing.id) && (
                     <tr><td colSpan={7} className="bg-slate-50 px-4 py-3"><audio controls autoPlay src={playing.url} className="w-full" /></td></tr>
@@ -106,16 +107,17 @@ export function Jobs() {
           try { await api(`/jobs/${del!.id}`, { method: "DELETE" }); toast.ok("Job dihapus"); reload(); }
           catch (e) { toast.err((e as Error).message); }
         }} />
+      <JobDetail job={detail} onClose={() => setDetail(null)} />
       <PruneDialog open={pruneOpen} onOpenChange={setPruneOpen} onDone={() => { setPage(0); reload(); }} />
     </>
   );
 }
 
-function JobRow({ j, playing, onPlay, onResend, onDelete }:
-  { j: Job; playing: boolean; onPlay: () => void; onResend: () => void; onDelete: () => void }) {
+function JobRow({ j, playing, onPlay, onResend, onDelete, onOpen }:
+  { j: Job; playing: boolean; onPlay: () => void; onResend: () => void; onDelete: () => void; onOpen: () => void }) {
   const active = j.status === "queued" || j.status === "running";
   return (
-    <tr className="align-top hover:bg-slate-50/60">
+    <tr className="cursor-pointer align-top hover:bg-slate-50/60" onClick={onOpen}>
       <td className="whitespace-nowrap px-4 py-3 text-slate-600">
         {fmtDate(j.created_at)}
         <div className="font-mono text-xs text-slate-400">{j.id.slice(0, 8)}{j.session_id != null && ` · #${j.session_id}`}</div>
@@ -133,7 +135,7 @@ function JobRow({ j, playing, onPlay, onResend, onDelete }:
       <td className="px-4 py-3">
         {j.webhook_url ? <Badge tone={j.webhook_status === "sent" ? "ok" : j.webhook_status === "failed" ? "err" : "mute"}>{j.webhook_status ?? "—"}</Badge> : <span className="text-slate-400">—</span>}
       </td>
-      <td className="px-4 py-3">
+      <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
         <div className="flex gap-1">
           {j.status === "done" && j.file_size != null && <>
             <Button size="sm" variant="ghost" onClick={onPlay} aria-label="Putar" title="Putar">{playing ? <LuPause /> : <LuPlay />}</Button>
@@ -178,6 +180,50 @@ function PruneDialog({ open, onOpenChange, onDone }: { open: boolean; onOpenChan
           <Button variant="danger" loading={busy} onClick={run}><LuBrush />Prune sekarang</Button>
         </div>
       </div>
+    </Modal>
+  );
+}
+
+function Row({ label, children, mono }: { label: string; children: React.ReactNode; mono?: boolean }) {
+  return (
+    <div className="grid grid-cols-3 gap-3 py-2.5 text-sm">
+      <dt className="text-slate-500">{label}</dt>
+      <dd className={`col-span-2 min-w-0 break-words ${mono ? "font-mono text-xs" : ""}`}>{children ?? "—"}</dd>
+    </div>
+  );
+}
+
+function JobDetail({ job, onClose }: { job: Job | null; onClose: () => void }) {
+  // daftar hanya membawa cuplikan teks; detail lengkap (teks penuh + opsi) diambil per job
+  const { data } = useFetch(() => (job ? api<Job>(`/jobs/${job.id}`) : Promise.resolve(null)), [job?.id]);
+  const j = data && job && data.id === job.id ? data : job;
+  return (
+    <Modal open={!!job} onOpenChange={(o) => !o && onClose()} wide title="Detail job" description={job ? `ID ${job.id}` : undefined}>
+      {j && (
+        <>
+          <dl className="divide-y divide-slate-100">
+            <Row label="Status"><Badge tone={statusTone(j.status)}>{j.status}</Badge></Row>
+            {j.error && <Row label="Error"><span className="text-red-600">{j.error}</span>{j.error_code && <span className="ml-2 text-xs text-slate-400">({j.error_code})</span>}</Row>}
+            <Row label="Voice">{j.voice}</Row>
+            <Row label="Voice ID" mono>{j.voice_id}</Row>
+            <Row label="Model ID" mono>{j.model_id}</Row>
+            <Row label="Session">{j.session_id != null ? `#${j.session_id}` : null}</Row>
+            <Row label="Stability / Similarity">{j.options ? `${j.options.stability ?? "—"} / ${j.options.similarity ?? "—"}` : null}</Row>
+            <Row label="Dibuat">{fmtDate(j.created_at)}</Row>
+            <Row label="Mulai">{fmtDate(j.started_at)}</Row>
+            <Row label="Selesai">{fmtDate(j.finished_at)}</Row>
+            <Row label="Ukuran file">{fmtSize(j.file_size)}</Row>
+            <Row label="Webhook" mono>{j.webhook_url}{j.webhook_url && <span className="ml-2 font-sans"><Badge tone={j.webhook_status === "sent" ? "ok" : j.webhook_status === "failed" ? "err" : "mute"}>{j.webhook_status ?? "—"}</Badge></span>}</Row>
+          </dl>
+          <div className="mt-3">
+            <div className="mb-1.5 flex items-center justify-between text-sm text-slate-500">
+              <span>Teks ({j.text_length?.toLocaleString("id-ID")} karakter)</span>
+            </div>
+            <div className="max-h-48 overflow-auto whitespace-pre-wrap rounded-xl bg-slate-50 p-3 text-sm text-slate-700">{j.text ?? j.text_preview}</div>
+          </div>
+          <div className="mt-5 flex justify-end"><Button variant="secondary" onClick={onClose}>Tutup</Button></div>
+        </>
+      )}
     </Modal>
   );
 }

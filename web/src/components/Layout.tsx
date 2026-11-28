@@ -1,6 +1,8 @@
+import { useState } from "react";
 import { NavLink, Outlet } from "react-router-dom";
 import { LuAudioWaveform, LuLayoutDashboard, LuListMusic, LuLogOut, LuMic, LuUsers } from "react-icons/lu";
 import { useAuth } from "../store/auth";
+import { Confirm } from "./ui";
 
 const nav = [
   { to: "/", label: "Dashboard", icon: LuLayoutDashboard, end: true },
@@ -19,7 +21,9 @@ export function Logo({ dark }: { dark?: boolean }) {
 }
 
 export function Layout() {
-  const logout = useAuth((s) => s.logout);
+  const doLogout = useAuth((s) => s.logout);
+  const [confirmOut, setConfirmOut] = useState(false);
+  const logout = () => setConfirmOut(true);
   return (
     <div className="min-h-screen md:flex">
       <aside className="flex flex-col bg-ink text-slate-300 md:sticky md:top-0 md:h-screen md:w-64 md:shrink-0">
@@ -45,6 +49,8 @@ export function Layout() {
         </div>
       </aside>
       <main className="mx-auto w-full max-w-6xl flex-1 p-4 md:p-10"><Outlet /></main>
+      <Confirm open={confirmOut} onOpenChange={setConfirmOut} title="Keluar dari Elevenag?"
+        description="Kamu perlu memasukkan API key lagi untuk masuk." confirmLabel="Keluar" onConfirm={doLogout} />
     </div>
   );
 }

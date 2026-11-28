@@ -82,7 +82,7 @@ export interface Job {
   model_id: string | null; status: string; error: string | null; error_code: string | null;
   created_at: string; started_at: string | null; finished_at: string | null;
   download_url: string | null; text_preview: string | null; text_length: number | null;
-  file_size: number | null; webhook_url: string | null; webhook_status: string | null;
+  file_size: number | null; text?: string | null; options?: Record<string, unknown> | null; webhook_url: string | null; webhook_status: string | null;
 }
 export interface TTSBody {
   text: string; voice?: string; voice_id?: string; model_id?: string; session_id?: number | null;

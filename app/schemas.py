@@ -140,6 +140,8 @@ class JobOut(BaseModel):
     download_url: str | None
     text_preview: str | None = None
     text_length: int | None = None
+    text: str | None = None  # hanya di GET /jobs/{id}
+    options: dict | None = None  # stability, similarity, dst. (hanya di GET /jobs/{id})
     file_size: int | None = None
     webhook_url: str | None = None
     webhook_status: str | None = None
