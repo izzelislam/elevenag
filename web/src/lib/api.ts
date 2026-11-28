@@ -85,7 +85,7 @@ export interface Job {
   file_size: number | null; webhook_url: string | null; webhook_status: string | null;
 }
 export interface TTSBody {
-  text: string; voice?: string; voice_id?: string; session_id?: number | null;
+  text: string; voice?: string; voice_id?: string; model_id?: string; session_id?: number | null;
   stability?: number; similarity?: number; webhook_url?: string;
 }
 export interface PruneResult {

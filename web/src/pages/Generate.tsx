@@ -1,21 +1,18 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { LuArrowRight, LuAudioLines, LuSearch, LuSparkles, LuX } from "react-icons/lu";
+import { LuArrowRight, LuAudioLines, LuCopy, LuRotateCcw, LuSearch, LuSparkles } from "react-icons/lu";
 import { api, ApiError, type Job, type Session, type TTSBody, type Voice, type VoiceList } from "../lib/api";
 import { useFetch } from "../lib/useAsync";
 import { toast } from "../store/toast";
+import { useTTS } from "../store/tts";
 import { Badge, Button, Card, Modal, PageHeader, Select, Slider, TextField, Loading } from "../components/ui";
 
 const MAX = 10_000;
 
 export function Generate() {
   const sessions = useFetch(() => api<Session[]>("/sessions"));
+  const cfg = useTTS();
   const [text, setText] = useState("");
-  const [voice, setVoice] = useState<Voice | null>(null);
-  const [sessionId, setSessionId] = useState("auto");
-  const [stability, setStability] = useState(0.5);
-  const [similarity, setSimilarity] = useState(0.75);
-  const [webhook, setWebhook] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [last, setLast] = useState<Job | null>(null);
@@ -24,16 +21,24 @@ export function Generate() {
     { value: "auto", label: "Otomatis (default + auto-switch)" },
     ...(sessions.data ?? []).map((s) => ({ value: String(s.id), label: `${s.name} · ${s.status}${s.is_default ? " (default)" : ""}` })),
   ];
+  // session tersimpan yang sudah dihapus -> kembali ke otomatis
+  const sessionId = sessionOpts.some((o) => o.value === cfg.sessionId) || !sessions.data ? cfg.sessionId : "auto";
+
+  function buildBody(): TTSBody {
+    const body: TTSBody = { text, stability: cfg.stability, similarity: cfg.similarity };
+    if (cfg.voiceId.trim()) body.voice_id = cfg.voiceId.trim();
+    if (cfg.voiceName.trim()) body.voice = cfg.voiceName.trim();
+    if (cfg.modelId.trim()) body.model_id = cfg.modelId.trim();
+    if (sessionId !== "auto") body.session_id = Number(sessionId);
+    if (cfg.webhook.trim()) body.webhook_url = cfg.webhook.trim();
+    return body;
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
-    const body: TTSBody = { text, stability, similarity };
-    if (voice?.voice_id) { body.voice_id = voice.voice_id; body.voice = voice.name; }
-    if (sessionId !== "auto") body.session_id = Number(sessionId);
-    if (webhook.trim()) body.webhook_url = webhook.trim();
     try {
-      const job = await api<Job>("/tts", { method: "POST", body: JSON.stringify(body) });
+      const job = await api<Job>("/tts", { method: "POST", body: JSON.stringify(buildBody()) });
       setLast(job);
       toast.ok("Job dibuat, diproses di background");
     } catch (err) {
@@ -43,34 +48,48 @@ export function Generate() {
 
   return (
     <>
-      <PageHeader title="Buat Voice Over" desc="Teks diproses di background; pantau hasilnya di Riwayat Job." />
+      <PageHeader title="Buat Voice Over" desc="Teks diproses di background; pantau hasilnya di Riwayat Job. Pengaturan tersimpan otomatis di browser ini."
+        actions={<Button variant="secondary" onClick={() => { cfg.reset(); toast.ok("Pengaturan dikembalikan ke default"); }}><LuRotateCcw />Reset pengaturan</Button>} />
       {sessions.data?.length === 0 && (
         <Card className="mb-4 border-amber-300 bg-amber-50 text-sm text-amber-800">
           Belum ada akun ElevenLabs. <Link to="/sessions" className="font-medium underline">Tambahkan session</Link> dulu.
         </Card>
       )}
       <form onSubmit={submit} className="grid gap-4 lg:grid-cols-3">
-        <Card className="space-y-4 lg:col-span-2">
-          <TextField label="Teks" multiline required maxLength={MAX} value={text} onChange={(e) => setText(e.target.value)}
-            placeholder="Tulis teks yang akan diubah menjadi suara…"
-            hint={<span className="tabular-nums">{text.length.toLocaleString("id-ID")} / {MAX.toLocaleString("id-ID")}</span>} />
-          <div className="flex items-center justify-between gap-3 rounded-lg bg-slate-50 p-3">
+        <div className="space-y-4 lg:col-span-2">
+          <Card className="space-y-4">
+            <TextField label="Teks" multiline required maxLength={MAX} value={text} onChange={(e) => setText(e.target.value)}
+              placeholder="Tulis teks yang akan diubah menjadi suara…"
+              hint={<span className="tabular-nums">{text.length.toLocaleString("id-ID")} / {MAX.toLocaleString("id-ID")}</span>} />
+            <Button type="submit" className="w-full sm:w-auto" loading={busy} disabled={!text.trim()}><LuSparkles />Generate</Button>
+          </Card>
+          <Card className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold">Payload yang dikirim</h2>
+              <Button type="button" size="sm" variant="ghost" onClick={() => { navigator.clipboard.writeText(JSON.stringify(buildBody(), null, 2)); toast.ok("Payload disalin"); }}><LuCopy />Salin</Button>
+            </div>
+            <pre className="overflow-x-auto rounded-xl bg-ink p-4 text-xs leading-relaxed text-slate-300">{JSON.stringify({ ...buildBody(), text: text ? (text.length > 60 ? text.slice(0, 60) + "…" : text) : "" }, null, 2)}</pre>
+          </Card>
+        </div>
+
+        <Card className="space-y-4 self-start">
+          <h2 className="text-sm font-semibold">Pengaturan</h2>
+          <div className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 p-3">
             <div className="min-w-0 text-sm">
-              <div className="text-slate-500">Voice</div>
-              <div className="truncate font-medium">{voice ? voice.name : "Default server"}</div>
+              <div className="text-xs text-slate-500">Voice</div>
+              <div className="truncate font-medium">{cfg.voiceName || cfg.voiceId || "Default server"}</div>
             </div>
-            <div className="flex gap-2">
-              {voice && <Button type="button" variant="ghost" size="sm" onClick={() => setVoice(null)}><LuX />Reset</Button>}
-              <Button type="button" variant="secondary" size="sm" onClick={() => setPickerOpen(true)}><LuAudioLines />Pilih voice</Button>
-            </div>
+            <Button type="button" variant="secondary" size="sm" onClick={() => setPickerOpen(true)}><LuAudioLines />Pilih</Button>
           </div>
-        </Card>
-        <Card className="space-y-4">
-          <Select label="Akun" value={sessionId} onValueChange={setSessionId} options={sessionOpts} />
-          <Slider label="Stability" value={stability} onValueChange={setStability} />
-          <Slider label="Similarity" value={similarity} onValueChange={setSimilarity} />
-          <TextField label="Webhook URL (opsional)" type="url" placeholder="https://…" value={webhook} onChange={(e) => setWebhook(e.target.value)} />
-          <Button type="submit" className="w-full" loading={busy} disabled={!text.trim()}><LuSparkles />Generate</Button>
+          <TextField label="Voice ID" placeholder="kosong = default server" value={cfg.voiceId} onChange={(e) => cfg.set({ voiceId: e.target.value })}
+            className="[&_input]:font-mono [&_input]:text-xs" />
+          <TextField label="Nama voice" placeholder="mis. Zan" value={cfg.voiceName} onChange={(e) => cfg.set({ voiceName: e.target.value })} />
+          <TextField label="Model ID" placeholder="kosong = default server" value={cfg.modelId} onChange={(e) => cfg.set({ modelId: e.target.value })}
+            className="[&_input]:font-mono [&_input]:text-xs" />
+          <Select label="Akun" value={sessionId} onValueChange={(v) => cfg.set({ sessionId: v })} options={sessionOpts} />
+          <Slider label="Stability" value={cfg.stability} onValueChange={(v) => cfg.set({ stability: v })} />
+          <Slider label="Similarity" value={cfg.similarity} onValueChange={(v) => cfg.set({ similarity: v })} />
+          <TextField label="Webhook URL (opsional)" type="url" placeholder="https://…" value={cfg.webhook} onChange={(e) => cfg.set({ webhook: e.target.value })} />
         </Card>
       </form>
 
@@ -84,7 +103,7 @@ export function Generate() {
       )}
 
       <VoicePicker open={pickerOpen} onOpenChange={setPickerOpen} sessionId={sessionId === "auto" ? null : Number(sessionId)}
-        onPick={(v) => { setVoice(v); setPickerOpen(false); }} />
+        onPick={(v) => { cfg.set({ voiceId: v.voice_id ?? "", voiceName: v.name }); setPickerOpen(false); }} />
     </>
   );
 }
