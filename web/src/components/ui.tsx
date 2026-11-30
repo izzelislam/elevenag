@@ -226,4 +226,4 @@ export const fmtDate = (s: string | null) =>
   s ? new Date(s.endsWith("Z") || s.includes("+") ? s : s + "Z").toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" }) : "—";
 
 export const statusTone = (s: string): keyof typeof tones =>
-  ({ done: "ok", usable: "ok", ok: "ok", queued: "mute", running: "info", failed: "err", expired: "err", exhausted: "warn", unknown: "mute" } as const)[s as "done"] ?? "mute";
+  ({ done: "ok", usable: "ok", ok: "ok", queued: "mute", running: "info", failed: "err", expired: "err", flagged: "err", exhausted: "warn", unknown: "mute" } as const)[s as "done"] ?? "mute";

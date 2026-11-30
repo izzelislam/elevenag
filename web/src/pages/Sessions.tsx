@@ -42,7 +42,7 @@ export function Sessions() {
                 <div className="flex flex-wrap gap-2">
                   <Button size="sm" variant="secondary" loading={busyId === s.id} onClick={() => act(s.id, () => api<Credits>(`/credits?session_id=${s.id}`), (c: Credits) => `Sisa credit: ${c.remaining?.toLocaleString("id-ID") ?? "—"} / ${c.limit?.toLocaleString("id-ID") ?? "—"}`)}><LuCoins />Cek credit</Button>
                   {!s.is_default && <Button size="sm" variant="secondary" onClick={() => act(s.id, () => api(`/sessions/${s.id}/default`, { method: "POST" }), "Dijadikan default")}><LuStar />Jadikan default</Button>}
-                  {(s.status === "exhausted" || s.status === "expired") && <Button size="sm" variant="secondary" onClick={() => act(s.id, () => api(`/sessions/${s.id}/reactivate`, { method: "POST" }), "Diaktifkan lagi")}><LuPower />Aktifkan</Button>}
+                  {(s.status === "exhausted" || s.status === "expired" || s.status === "flagged") && <Button size="sm" variant="secondary" onClick={() => act(s.id, () => api(`/sessions/${s.id}/reactivate`, { method: "POST" }), "Diaktifkan lagi")}><LuPower />Aktifkan</Button>}
                   <Button size="sm" variant="secondary" onClick={() => setForm({ mode: "update", s })}><LuKeyRound />Perbarui login</Button>
                   <Button size="sm" variant="ghost" className="text-red-600" onClick={() => setDel(s)}><LuTrash2 />Hapus</Button>
                 </div>

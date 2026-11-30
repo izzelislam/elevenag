@@ -124,6 +124,17 @@ async def _run(job_id: str) -> None:
             new_default = mark_exhausted(sid)
             log.warning("session %s credit habis (%s); default baru: %s", sid, str(e)[:100], new_default)
             last_error = f"session {sid}: credit habis"
+        except el.AccountFlagged as e:
+            mark_status(sid, "flagged")
+            only_credit = False
+            log.warning("session %s dibatasi ElevenLabs: %s", sid, str(e)[:200])
+            last_error = (
+                f"session {sid} dibatasi ElevenLabs (detected_unusual_activity: Free Tier dinonaktifkan, "
+                "biasanya karena IP server/VPN/proxy). Coba dari jaringan biasa, upgrade plan, "
+                "atau hubungi support ElevenLabs"
+            )
+            if pinned:
+                break
         except el.NotLoggedIn:
             mark_status(sid, "expired")
             only_credit = False
@@ -132,7 +143,7 @@ async def _run(job_id: str) -> None:
                 break
         except Exception as e:
             log.exception("job %s gagal di session %s", job_id, sid)
-            _finish(job_id, status="failed", error=f"{type(e).__name__}: {e}"[:2000])
+            _finish(job_id, status="failed", error=" ".join([f"{type(e).__name__}: {e}", *getattr(e, "__notes__", [])])[:2000])
             return
 
     if only_credit:

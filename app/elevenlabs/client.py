@@ -22,6 +22,11 @@ class SelectorNotConfigured(Exception):
     pass
 
 
+class AccountFlagged(Exception):
+    """ElevenLabs menonaktifkan akun (mis. "detected_unusual_activity": Free Tier dimatikan
+    karena IP datacenter/VPN/proxy). Mencoba lewat UI percuma, jadi jangan fallback."""
+
+
 class InsufficientCredit(Exception):
     """Credit akun ini habis (ditolak ElevenLabs karena kuota)."""
 
@@ -404,18 +409,80 @@ async def _search_voices_ui(page: Page, search: str | None) -> dict:
 # Text to speech
 # ---------------------------------------------------------------------------
 
+async def _dismiss_overlays(page: Page, rounds: int = 5) -> int:
+    """Tutup dialog pengganggu (mis. "Introducing Eleven v4" -> tombol "Got it") sampai tidak ada lagi.
+    Return jumlah dialog yang ditutup."""
+    closed = 0
+    for _ in range(rounds):
+        dlg = page.locator(S.OVERLAY_DIALOG).first
+        try:
+            if not await dlg.is_visible():
+                break
+            # jangan sentuh modal voice library yang kita buka sendiri
+            if await dlg.locator(S.MODAL_SEARCH).count():
+                break
+            btn = dlg.get_by_role("button", name=S.DISMISS_BUTTON_NAME).first
+            if await btn.count():
+                await btn.click(timeout=5_000)
+            elif await dlg.locator(S.CLOSE_BUTTON).count():
+                await dlg.locator(S.CLOSE_BUTTON).first.click(timeout=5_000)
+            else:
+                await page.keyboard.press("Escape")
+            log.info("dialog pengganggu ditutup")
+            closed += 1
+            await page.wait_for_timeout(500)
+        except Exception:
+            log.debug("gagal menutup dialog", exc_info=True)
+            await page.keyboard.press("Escape")
+            await page.wait_for_timeout(300)
+    return closed
+
+
 def _starts_with(name: str) -> re.Pattern:
     return re.compile(r"^\s*" + re.escape(name.strip()), re.I)
+
+
+async def _find_voice_picker(page: Page, block: Locator, timeout_s: float = 15) -> Locator:
+    """Cari tombol pemilih voice di block speaker. Selector utama dulu, lalu cadangan.
+    Kalau tidak ada sama sekali, error memuat atribut tombol di block (untuk memperbaiki selector)."""
+    candidates = [_sel("VOICE_PICKER_BUTTON"), *S.VOICE_PICKER_FALLBACKS]
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        for i, sel in enumerate(candidates):
+            loc = block.locator(sel).first
+            try:
+                if await loc.is_visible():
+                    if i:
+                        log.warning("pemilih voice memakai selector cadangan %r", sel)
+                    return loc
+            except Exception:
+                pass
+        await page.wait_for_timeout(500)
+    try:
+        info = await block.evaluate(
+            """el => [...el.querySelectorAll('button')].slice(0, 8).map(b =>
+                   [b.innerText.trim().slice(0, 30), b.getAttribute('aria-haspopup'), b.getAttribute('aria-label'),
+                    b.getAttribute('data-testid')].join('|'))"""
+        )
+    except Exception:
+        info = "?"
+    raise RuntimeError(f"tombol pemilih voice tidak ditemukan di block speaker; tombol yang ada: {info}")
 
 
 async def _select_voice(page: Page, block: Locator, voice: str) -> None:
     """Pilih voice berdasarkan nama (boleh awalannya saja, mis. "Zephlyn").
     Coba dropdown In use/Recents dulu; kalau tidak ada, cari di modal More voices."""
-    picker = block.locator(_sel("VOICE_PICKER_BUTTON")).first
+    await _dismiss_overlays(page)
+    picker = await _find_voice_picker(page, block)
     if _starts_with(voice).search(await picker.inner_text()):
         return  # sudah terpilih
 
-    await picker.click()
+    try:
+        await picker.click(timeout=10_000)
+    except PWTimeout:
+        # dialog bisa muncul terlambat (setelah halaman kelihatan siap)
+        await _dismiss_overlays(page)
+        await picker.click()
     more = page.locator(S.DROPDOWN_MORE)
     modal_search = page.locator(S.MODAL_SEARCH)
     await more.or_(modal_search).first.wait_for(state="visible")
@@ -486,7 +553,9 @@ async def _resolve_voice_id(ctx: BrowserContext, voice: str) -> str | None:
 
 async def _generate_via_api(
     ctx: BrowserContext, text: str, voice_id: str, model_id: str, voice_settings: dict
-) -> bytes | None:
+) -> tuple[bytes | None, str]:
+    """(audio, alasan_gagal). audio None = jalur network gagal; alasannya ikut ke pesan error
+    kalau jalur UI juga gagal."""
     body = {
         "inputs": [{"text": text, "voice_id": voice_id}],
         "model_id": model_id,
@@ -497,14 +566,16 @@ async def _generate_via_api(
         ctx, "POST", S.DIALOGUE_STREAM_PATH, body=body, timeout_ms=settings.generate_timeout_ms
     )
     if resp is None:
-        return None
+        return None, "auth/header web app tidak tertangkap atau request error"
     data = await resp.body()
     if not resp.ok and _is_quota_error(resp.status, data):
         raise InsufficientCredit(data[:300].decode("utf-8", "ignore"))
+    if not resp.ok and b"detected_unusual_activity" in data:
+        raise AccountFlagged(data[:400].decode("utf-8", "ignore"))
     if not resp.ok or not _is_audio(data):
         log.warning("generate via api -> HTTP %s, %d bytes: %r", resp.status, len(data), data[:200])
-        return None
-    return data
+        return None, f"HTTP {resp.status}: {data[:200].decode('utf-8', 'ignore')}"
+    return data, ""
 
 
 async def generate_tts(
@@ -522,24 +593,31 @@ async def generate_tts(
     2) fallback DOM: isi form + klik Generate, ambil audio dari response stream."""
     # 1. network
     vid = voice_id or (await _resolve_voice_id(ctx, voice) if voice else None)
+    net_error = ""
     if vid:
-        audio = await _generate_via_api(ctx, text, vid, model_id, voice_settings)
+        audio, net_error = await _generate_via_api(ctx, text, vid, model_id, voice_settings)
         if audio:
             return {"path": _save_audio(audio, out_base), "voice_id": vid, "source": "network"}
     elif voice:
-        log.info("voice %r tidak ketemu di library, lanjut lewat UI", voice)
+        net_error = f"voice {voice!r} tidak ketemu di voice library"
+        log.info("%s, lanjut lewat UI", net_error)
 
     # 2. fallback DOM
     if not voice:
-        raise VoiceNotFound(f"{voice_id} (jalur UI butuh nama voice; kirim juga field 'voice')")
+        raise VoiceNotFound(
+            f"{voice_id} (jalur network gagal: {net_error or 'tidak diketahui'}; "
+            "jalur UI butuh nama voice, kirim juga field 'voice')"
+        )
     page = await ctx.new_page()
     try:
         await _open_app(page, S.TTS_URL, page.locator(_sel("TEXT_BLOCK")), "editor text-to-speech")
         path = await _generate_via_ui(page, text, voice, out_base)
         return {"path": path, "voice_id": vid, "source": "dom"}
-    except (NotLoggedIn, SelectorNotConfigured, InsufficientCredit):
+    except (NotLoggedIn, SelectorNotConfigured, InsufficientCredit, AccountFlagged):
         raise
-    except Exception:
+    except Exception as e:
+        if net_error:
+            e.add_note(f"[jalur network gagal lebih dulu: {net_error}]")
         # screenshot untuk debugging selector
         try:
             debug_png.parent.mkdir(parents=True, exist_ok=True)
@@ -559,6 +637,7 @@ async def _generate_via_ui(page: Page, text: str, voice: str, out_base: Path) ->
     block = page.locator(_sel("TEXT_BLOCK")).first
     editor = block.locator(_sel("TEXT_INPUT"))
     await editor.wait_for(state="visible")
+    await _dismiss_overlays(page)
 
     # 1. pilih voice (tombol voice ada di dalam block speaker)
     await _select_voice(page, block, voice)
@@ -580,6 +659,7 @@ async def _generate_via_ui(page: Page, text: str, voice: str, out_base: Path) ->
         raise RuntimeError(f"teks tidak masuk ke editor (isi sekarang: {typed[:80]!r})")
 
     # 3. generate + tangkap response stream (isinya MP3 utuh)
+    await _dismiss_overlays(page)
     gen = page.locator(_sel("GENERATE_BUTTON")).first
     await expect(gen).to_be_enabled()
     try:

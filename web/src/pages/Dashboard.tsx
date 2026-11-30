@@ -32,7 +32,7 @@ export function Dashboard() {
 
   const list = sessions.data ?? [];
   const totalRemaining = list.reduce((a, s) => a + (s.credits_remaining ?? 0), 0);
-  const usable = list.filter((s) => s.status !== "exhausted" && s.status !== "expired").length;
+  const usable = list.filter((s) => !["exhausted", "expired", "flagged"].includes(s.status)).length;
   const count = (st: string) => jobs.data?.filter((j) => j.status === st).length ?? 0;
 
   async function check(id: number, silent = false) {

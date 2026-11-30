@@ -37,6 +37,14 @@ AVATAR_TRIGGER = 'button:has(svg[viewBox="0 0 100 100"])'
 BALANCE_LABEL = "Balance"
 BALANCE_VALUE = ".tabular-nums"
 
+# --- Dialog pengganggu (onboarding "Introducing Eleven v4", promo, dll) ---
+# Akun baru sering dapat modal yang menutupi halaman; klik lain akan terhalang overlay.
+OVERLAY_DIALOG = '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'
+DISMISS_BUTTON_NAME = re.compile(
+    r"^\s*(got it|skip|skip tour|close|maybe later|not now|no thanks|dismiss|done|later|continue|okay|ok)\s*$", re.I
+)
+CLOSE_BUTTON = 'button[aria-label="Close"], button[aria-label="close"]'
+
 # --- DOM text-to-speech ---
 # Editor = Tiptap/ProseMirror. Tiap speaker = satu block .node-dialogueNode
 # (tombol "Add speaker" menambah block baru). Kita pakai block pertama.
@@ -44,6 +52,9 @@ TEXT_BLOCK = ".node-dialogueNode"
 TEXT_INPUT = '[data-testid="tts-editor"]'                  # dicari di dalam TEXT_BLOCK
 CLEAR_TEXT_BUTTON = 'button[aria-label="Clear text"]'      # dicari di dalam TEXT_BLOCK
 VOICE_PICKER_BUTTON = 'button[aria-haspopup="dialog"]'     # dicari di dalam TEXT_BLOCK
+
+# Cadangan kalau VOICE_PICKER_BUTTON tidak ada (varian UI lain): dicoba berurutan
+VOICE_PICKER_FALLBACKS = ('button[aria-haspopup]', 'button[aria-expanded]', 'button')
 
 # Pilih voice, langkah 1: dropdown kecil (cmdk) berisi "In use" + "Recents" + "More voices"
 DROPDOWN_OPTION = '[cmdk-item][role="option"]:not([data-value="more-voices"])'
